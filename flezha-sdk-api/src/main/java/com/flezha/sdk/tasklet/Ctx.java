@@ -1,9 +1,11 @@
 package com.flezha.sdk.tasklet;
 
 import com.flezha.sdk.FlezhaException;
+import com.flezha.sdk.channel.Callable;
 import com.flezha.sdk.channel.PlainPayload;
 import com.flezha.sdk.state.TimerKind;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -194,6 +196,16 @@ public interface Ctx<State, Output> {
     @Nonnull
     default Optional<String> cellKey() {
         return Optional.empty();
+    }
+
+    /**
+     * The channels this relay's routed call ends may reach, in the shape {@code tools/list} on the
+     * controller's MCP endpoint gives them. Read from the runner's copy, which the controller keeps
+     * current, so it never waits; empty for a relay with no routed end.
+     */
+    @Nonnull
+    default List<Callable> callable() {
+        return List.of();
     }
 
     /**

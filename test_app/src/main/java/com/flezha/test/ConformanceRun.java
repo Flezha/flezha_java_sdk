@@ -241,6 +241,7 @@ public final class ConformanceRun {
             case "call_factory" -> CallTarget.factory(call[1]);
             case "call_factory_nocreate" -> CallTarget.factory(call[1]).create(false);
             case "call_deadline" -> CallTarget.id("pricing");
+            case "call_routed" -> CallTarget.routed().only(call[1].isEmpty() ? new String[0] : call[1].split(","));
             default -> throw new IllegalStateException(
                     "the fixture spells a link this interpreter does not map: " + call[0]);
         };

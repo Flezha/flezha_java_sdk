@@ -208,6 +208,7 @@ public final class Main {
                 .registerFactory(RelayCallRelays.CallGateway.class)
                 .registerFactory(RelayCallRelays.CallToolSession.class)
                 .registerFactory(RelayCallRelays.CallOrdersSteps.class)
+                .registerFactory(RelayCallRelays.CallRouter.class)
                 .registerFactory(PartRelays.PartEcho.class)
                 .registerFactory(PartRelays.PartEchoSteps.class)
                 .registerFactory(OrdersRelay.class)

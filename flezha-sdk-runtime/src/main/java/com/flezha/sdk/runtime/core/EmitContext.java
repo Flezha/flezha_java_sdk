@@ -1,7 +1,12 @@
 package com.flezha.sdk.runtime.core;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flezha.sdk.FlezhaException;
+import com.flezha.sdk.channel.Callable;
 import com.flezha.sdk.channel.ChannelKind;
+import com.flezha.sdk.channel.Routed;
+import com.flezha.sdk.control.Control;
 import com.flezha.sdk.internal.InvocationOrigin;
 import com.flezha.sdk.runtime.relay.ChannelDescriptor;
 import com.flezha.sdk.runtime.relay.ConsumerEdge;
@@ -18,6 +23,7 @@ import com.flezha.sdk.tasklet.Tasklet;
 import com.flezha.sdk.tasklet.TaskletException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +42,8 @@ import javax.annotation.Nullable;
  * extractor run here, so live delivery and replay cannot drift.
  */
 final class EmitContext implements Ctx<Object, Object>, InvocationOrigin {
+
+    private static final ObjectMapper CALLABLE_JSON = new ObjectMapper();
 
     private final RelayInstance instance;
     private final Cell cell;
@@ -124,6 +132,13 @@ final class EmitContext implements Ctx<Object, Object>, InvocationOrigin {
         // The cell stores a single-cell Tasklet's absent key as "";
         // that is not a key to emit under.
         return cell.cellKey.isEmpty() ? Optional.empty() : Optional.of(cell.cellKey);
+    }
+
+    @Override
+    @Nonnull
+    public List<Callable> callable() {
+        String entries = core == null ? "[]" : core.callable(instance.factoryId());
+        return CALLABLE_JSON.convertValue(Control.read("Relay.callable", entries), new TypeReference<>() {});
     }
 
     private long timer(TimerOp op) {
@@ -281,7 +296,15 @@ final class EmitContext implements Ctx<Object, Object>, InvocationOrigin {
         ConsumerEdge end = sink.call().get();
         for (Object request : EdgeTransforms.valuesOf(end, value)) {
             byte[] bytes = serializeOrThrow(sink.serializer(), request, descriptor.name());
-            collectPluginOutput(descriptor, bytes, meta, end.keyOf(request));
+            if (request instanceof Routed routed) {
+                // The route rides under the keys the core stamps a routed end's target from.
+                Map<String, String> route = new HashMap<>(meta == null ? Map.of() : meta);
+                route.put("flz.call", routed.relay());
+                route.put("flz.call_channel", routed.channel());
+                collectPluginOutput(descriptor, bytes, route, routed.key());
+            } else {
+                collectPluginOutput(descriptor, bytes, meta, end.keyOf(request));
+            }
         }
     }
 

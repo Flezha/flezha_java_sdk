@@ -62,6 +62,8 @@ public record HostLink(
         Map<String, Object> call = new LinkedHashMap<>();
         if (target.target() != null) {
             call.put("target", target.target());
+        } else if (target.only() != null) {
+            call.put("only", target.only());
         } else {
             call.put("factory", target.factory());
         }

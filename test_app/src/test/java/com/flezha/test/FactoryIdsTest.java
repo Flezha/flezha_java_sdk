@@ -40,6 +40,7 @@ class FactoryIdsTest {
             "call_orders",
             "call_orders_steps",
             "call_pricing",
+            "call_router",
             "call_split",
             "call_tool_session",
             "call_turn",

@@ -1,8 +1,12 @@
 package com.flezha.test;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flezha.sdk.channel.CallTarget;
+import com.flezha.sdk.channel.Callable;
 import com.flezha.sdk.channel.ChannelBuilder;
 import com.flezha.sdk.channel.Response;
+import com.flezha.sdk.channel.Routed;
 import com.flezha.sdk.channel.Stream;
 import com.flezha.sdk.relay.Relay;
 import com.flezha.sdk.relay.Relay;
@@ -28,6 +32,11 @@ public final class RelayCallRelays {
 
     /** The prefix of a turn that may only reach a session already running. */
     private static final String RESUME = "resume:";
+
+    /** The prefix of a router turn that is a model's tool call. */
+    private static final String TOOL = "tool ";
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private RelayCallRelays() {}
 
@@ -63,7 +72,33 @@ public final class RelayCallRelays {
 
         @Override
         public void channels(ChannelBuilder c) {
-            c.input(String.class, "in").into(PricingQuote.class).output("quotes");
+            c.input(String.class, "in").describe("Prices a request").into(PricingQuote.class).output("quotes");
+            // A runner started with it announces one more described channel, as a deploy would.
+            if (System.getenv("FLEZHA_CALL_PRICING_FX") != null) {
+                c.input(String.class, "quote_fx").describe("Prices a pair with fees").into(PricingFx.class);
+            }
+        }
+    }
+
+    /**
+     * Routes each {@code <relay>:<text>} turn to that relay's {@code in}, which only a
+     * {@code call_pricing} relay may be; each outcome line ends with the tools it may call. A
+     * {@code tool <name> <arguments>} turn is a model's tool call, routed by {@link Routed#fromTool}.
+     */
+    public static final class CallRouter implements Relay {
+        @Override
+        public String factoryId() {
+            return "call_router";
+        }
+
+        @Override
+        public void channels(ChannelBuilder c) {
+            c.input(String.class, "in")
+                    .into(RouterAsk.class)
+                    .named("route")
+                    .call(CallTarget.routed().only("call_pricing"), String.class, DEADLINE_MS)
+                    .into(RouterAnswer.class)
+                    .output("routed");
         }
     }
 
@@ -241,6 +276,40 @@ public final class RelayCallRelays {
         public void run(Response<String, String> input, Ctx<Void, String> ctx) throws TaskletException {
             ctx.emit(render(input));
         }
+    }
+
+    @Tasklet.Spec(name = "router_ask")
+    public static final class RouterAsk implements Tasklet<String, Void, Routed> {
+        @Override
+        public void run(String input, Ctx<Void, Routed> ctx) throws TaskletException {
+            if (!input.startsWith(TOOL)) {
+                ctx.emit(Routed.of(session(input), "in", input));
+                return;
+            }
+            String[] call = input.substring(TOOL.length()).split(" ", 2);
+            try {
+                ctx.emit(Routed.fromTool(ctx.callable(), call[0], JSON.readTree(call[1])));
+            } catch (JsonProcessingException e) {
+                throw new TaskletException.NonRetryable("unreadable tool arguments");
+            }
+        }
+    }
+
+    @Tasklet.Spec(name = "router_answer")
+    public static final class RouterAnswer implements Tasklet<Response<Routed, String>, Void, String> {
+        @Override
+        public void run(Response<Routed, String> input, Ctx<Void, String> ctx) throws TaskletException {
+            Response<String, String> line = new Response<>(
+                    input.request().value().asText(), input.answer(), input.error(), input.target(), input.created());
+            String tools = String.join(",", ctx.callable().stream().map(Callable::name).toList());
+            ctx.emit(render(line) + " tools=" + tools);
+        }
+    }
+
+    @Tasklet.Spec(name = "pricing_fx")
+    public static final class PricingFx extends NoStateStep {
+        @Override
+        public void run(String input, Ctx<Void, String> ctx) throws TaskletException {}
     }
 
     @Tasklet.Spec(name = "agent_turn")

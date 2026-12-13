@@ -1,12 +1,20 @@
 package com.flezha.sdk.runtime.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flezha.sdk.FlezhaException;
 import com.flezha.sdk.channel.CallTarget;
+import com.flezha.sdk.channel.Callable;
+import com.flezha.sdk.channel.Routed;
 import com.flezha.sdk.runtime.relay.RelayClassRegistry;
+import com.flezha.sdk.tasklet.Ctx;
 import com.flezha.sdk.tasklet.Tasklet;
+import com.flezha.sdk.tasklet.TaskletException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,6 +40,26 @@ class CallDispatchTest extends DispatchTestBase {
                             response -> "answered " + response.request() + "=" + response.answer() + "@"
                                     + response.target())
                     .into(AskTask.class));
+        }
+    }
+
+    /** Channel ids: 0 {@code in}, 1 {@code route}, 2 {@code route.response}. */
+    public static final class RoutedOp extends Op {
+        public RoutedOp() {
+            super("routed_op", c -> c.input(String.class, "in")
+                    .into(RouteTask.class)
+                    .named("route")
+                    .call(CallTarget.routed().only("pricing"), String.class, 500)
+                    .map(String.class, response -> response.request().value().asText() + "=" + response.answer())
+                    .into(RouteTask.class));
+        }
+    }
+
+    @Tasklet.Spec(name = "route_task")
+    public static final class RouteTask implements Tasklet<String, Void, Routed> {
+        @Override
+        public void run(String input, Ctx<Void, Routed> ctx) throws TaskletException {
+            ctx.emit(Routed.of(input, "quote", input).withKey("eu"));
         }
     }
 
@@ -84,6 +112,53 @@ class CallDispatchTest extends DispatchTestBase {
                     assertThat(new String(output.payload(), StandardCharsets.UTF_8))
                             .isEqualTo("answered s1:hi=ok@s1");
                     assertThat(output.key()).contains("answered s1");
+                });
+    }
+
+    @Test
+    @DisplayName("a routed request leaves for the relay and channel its Routed names, and its outcome reads back")
+    void aRoutedRequestLeavesWhereItsRoutedNames() {
+        RelayClassRegistry.registerClass(RoutedOp.class);
+        Output request = soleEffect(work("routed_op", 0, Optional.empty(), 1, input(0, "pricing-eu", 1_000)))
+                .outputs()
+                .getFirst();
+
+        assertThat(request.target()).isEqualTo(new OutputTarget.Plugin("route"));
+        assertThat(request.key()).contains("eu");
+        assertThat(new String(request.payload(), StandardCharsets.UTF_8)).isEqualTo("pricing-eu");
+        assertThat(request.metadata())
+                .contains(Map.entry("flz.call", "pricing-eu"), Map.entry("flz.call_channel", "quote"));
+
+        String envelope = "{\"call\":\"c\",\"target\":\"pricing-eu\",\"created\":false,"
+                + "\"request\":\"cQ==\",\"value\":\"b2s=\"}";
+        Output next = soleEffect(work("routed_op", 0, Optional.empty(), 1, input(2, envelope, 1_000)))
+                .outputs()
+                .getFirst();
+        assertThat(next.metadata()).contains(Map.entry("flz.call", "q=ok"));
+    }
+
+    @Test
+    @DisplayName("a tool call splits into relay, key and value; a name the list lacks is relay.not_allowed")
+    void aToolCallSplitsIntoRelayKeyAndValue() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        List<Callable> callable = List.of(
+                new Callable("pricing_quote", "", json.createObjectNode(), "pricing", "quote", null),
+                new Callable("pricing_note", "", json.createObjectNode(), "pricing", "note", "text"));
+
+        Routed quote = Routed.fromTool(
+                callable,
+                "pricing_quote",
+                json.readTree("{\"relay\":\"pricing-eu\",\"key\":\"eu\",\"pair\":\"EURUSD\"}"));
+        assertThat(quote).isEqualTo(new Routed("pricing-eu", "quote", "eu", json.readTree("{\"pair\":\"EURUSD\"}")));
+        Routed note =
+                Routed.fromTool(callable, "pricing_note", json.readTree("{\"relay\":\"pricing-us\",\"text\":\"hi\"}"));
+        assertThat(note).isEqualTo(new Routed("pricing-us", "note", null, json.readTree("\"hi\"")));
+        assertThatThrownBy(() -> Routed.fromTool(callable, "orders_take", json.createObjectNode()))
+                .isInstanceOfSatisfying(FlezhaException.class, refused -> {
+                    assertThat(refused.code()).isEqualTo("relay.not_allowed");
+                    assertThat(refused.details())
+                            .containsEntry("target", "orders_take")
+                            .containsEntry("only", "pricing");
                 });
     }
 }

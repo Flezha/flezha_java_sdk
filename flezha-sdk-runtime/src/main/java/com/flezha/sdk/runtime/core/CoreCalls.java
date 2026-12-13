@@ -1,5 +1,6 @@
 package com.flezha.sdk.runtime.core;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.flezha.sdk.FlezhaException;
 import com.flezha.sdk.channel.PlainPayload;
 import com.flezha.sdk.native_.FlzCore;
@@ -38,6 +39,12 @@ public interface CoreCalls {
 
     default void effectRelease(long token, int item, @Nonnull String name) {}
 
+    /** The callable list the core keeps for {@code factory}, as JSON. */
+    @Nonnull
+    default String callable(@Nonnull String factory) {
+        return "[]";
+    }
+
     /** The native context's entries. */
     @Nonnull
     static CoreCalls of(long ctx) {
@@ -62,6 +69,13 @@ public interface CoreCalls {
             @Override
             public void effectRelease(long token, int item, @Nonnull String name) {
                 FlzCore.effectRelease(ctx, token, item, name);
+            }
+
+            @Override
+            @Nonnull
+            public String callable(@Nonnull String factory) {
+                String args = JsonNodeFactory.instance.arrayNode().add(factory).toString();
+                return FlzCore.adminCall(ctx, "Relay.callable", args);
             }
         };
     }
