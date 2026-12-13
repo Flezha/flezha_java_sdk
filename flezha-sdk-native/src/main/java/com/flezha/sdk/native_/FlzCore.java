@@ -212,10 +212,10 @@ public final class FlzCore {
      * {@code null} keeps this result, otherwise the result the controller kept first. Throws
      * {@code effect.too_large} or {@code effect.not_recorded}.
      */
-    public static native byte[] effectEnd(long ctx, long token, int item, byte[] payload);
+    public static native byte[] effectEnd(long ctx, long token, int item, String name, byte[] payload);
 
-    /** End a begun effect without keeping anything. */
-    public static native void effectRelease(long ctx, long token, int item);
+    /** End the begun effect {@code name} without keeping anything. */
+    public static native void effectRelease(long ctx, long token, int item, String name);
 
     /**
      * Administer the namespace this connection proved: one entry for the whole

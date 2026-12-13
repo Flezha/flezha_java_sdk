@@ -305,8 +305,10 @@ public interface Ctx<State, Output> {
      * {@code fn} finishing and that point runs {@code fn} again, so give the outside service
      * {@link #stableId()} as an idempotency key where it takes one. {@code name} names the call: a
      * non-empty string of at most 255 bytes, counted per invocation, so a call of another name added
-     * before this one leaves its kept result where it was. One call runs at a time; a concurrent
-     * one is refused.
+     * before this one leaves its kept result where it was. Calls may run side by side from other
+     * threads (a {@code CompletableFuture} each); a name still running, or one that already ran
+     * beside another call, is refused, so name each call that runs beside another once. Wait for
+     * every call before returning: one still running then is not kept.
      *
      * <p>The result is encoded as an output with no encoder encodes a value ({@link PlainPayload}:
      * a {@code byte[]} as it is, a {@code String} as UTF-8, anything else as JSON) and read back as

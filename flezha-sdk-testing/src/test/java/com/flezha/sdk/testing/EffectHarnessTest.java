@@ -8,9 +8,12 @@ import com.flezha.sdk.tasklet.Ctx;
 import com.flezha.sdk.tasklet.Tasklet;
 import com.flezha.sdk.tasklet.TaskletException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Phaser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,7 +26,7 @@ import org.junit.jupiter.api.Test;
 class EffectHarnessTest {
 
     /** How often each outside call ran, by question. */
-    static final Map<String, Integer> CALLS = new HashMap<>();
+    static final Map<String, Integer> CALLS = new ConcurrentHashMap<>();
 
     /** The codes the tasklets under test caught, each with whether it came non-retryable. */
     static final List<String> REFUSALS = new ArrayList<>();
@@ -119,13 +122,16 @@ class EffectHarnessTest {
             try {
                 if (input.equals("nested")) {
                     ctx.effect("outer", String.class, () -> {
-                        try {
-                            return ctx.effect("inner", String.class, () -> "ran");
-                        } catch (TaskletException refused) {
-                            REFUSALS.add(describe(refused));
-                            return "outer";
+                        for (String name : List.of("outer", "inner")) {
+                            try {
+                                ctx.effect(name, String.class, () -> "ran");
+                            } catch (TaskletException refused) {
+                                REFUSALS.add(describe(refused));
+                            }
                         }
+                        return "outer";
                     });
+                    ctx.effect("inner", String.class, () -> "again");
                 } else {
                     ctx.effect(input, String.class, () -> {
                         throw new AssertionError("a refused call runs nothing");
@@ -143,7 +149,7 @@ class EffectHarnessTest {
     }
 
     @Test
-    @DisplayName("a bad name is refused, and an effect inside an effect, without a retry")
+    @DisplayName("a bad name, a running name and a name that ran beside another are refused, without a retry")
     void aBadNameAndANestedEffectAreRefused() {
         TaskletTestHarness.of(new Refused()).applyInputs(List.of("", "m".repeat(256), "nested"));
 
@@ -151,7 +157,42 @@ class EffectHarnessTest {
                 .containsExactly(
                         "non-retryable effect.bad_name",
                         "non-retryable effect.bad_name",
+                        "non-retryable effect.nested",
                         "non-retryable effect.nested");
+    }
+
+    /** Two calls that wait for each other, so they run side by side. */
+    @Tasklet.Spec(name = "effect_beside")
+    public static final class Beside implements Tasklet<String, Void, String> {
+        @Override
+        public void run(String question, Ctx<Void, String> ctx) throws TaskletException {
+            Phaser both = new Phaser(2);
+            CompletableFuture<String> tool = CompletableFuture.supplyAsync(() -> call(ctx, "tool", both));
+            ctx.emit(call(ctx, "model", both));
+            ctx.emit(tool.join());
+        }
+
+        private static String call(Ctx<Void, String> ctx, String name, Phaser both) {
+            try {
+                return ctx.effect(name, String.class, () -> {
+                    both.arriveAndAwaitAdvance();
+                    return model(name);
+                });
+            } catch (TaskletException e) {
+                throw new CompletionException(e);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("two calls run side by side and a replay is served both")
+    void twoCallsRunSideBySideAndAReplayIsServedBoth() {
+        TaskletTestHarness<String, Void, String> harness =
+                TaskletTestHarness.of(new Beside()).applyInputs(List.of("q"));
+
+        assertThat(harness.recordedEmits()).containsExactly("model#1", "tool#1");
+        assertThat(harness.replayEmitsEqual(List.of("q"))).isEmpty();
+        assertThat(CALLS).as("the replay ran no function").isEqualTo(Map.of("model", 1, "tool", 1));
     }
 
     /** Fails its first call, and answers the second. */

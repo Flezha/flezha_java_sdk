@@ -11,12 +11,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
- * Mirror of the Rust test app's {@code effect_block_steps}: the one tasklet calls an outside
- * function through {@code ctx.effect}, then blocks until released. The input names a file the
- * function appends one line to per run, so a SIGKILL after the effect and a resume on a released
- * runner shows whether the function ran again.
+ * Mirror of the Rust test app's {@code effect_block_steps}: the one tasklet makes two outside
+ * calls side by side through {@code ctx.effect}, the second blocking in its function until
+ * released. The input names a file each function appends one line to per run, so a SIGKILL after
+ * the first was kept and a resume on a released runner shows whether either ran again.
  */
 public final class EffectBlockRelay implements Relay {
 
@@ -54,8 +56,18 @@ public final class EffectBlockRelay implements Relay {
     public static final class EffectBlock extends NoStateStep {
         @Override
         public void run(String input, Ctx<Void, String> ctx) throws TaskletException {
+            CompletableFuture<String> search = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return ctx.effect("search", String.class, () -> {
+                        StepsE2eGate.blockUntilReleased();
+                        return countRun(input);
+                    });
+                } catch (TaskletException e) {
+                    throw new CompletionException(e);
+                }
+            });
             ctx.effect("model", String.class, () -> countRun(input));
-            StepsE2eGate.blockUntilReleased();
+            search.join();
         }
     }
 }

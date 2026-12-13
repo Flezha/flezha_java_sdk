@@ -627,6 +627,7 @@ public final class TaskletTestHarness<Input, State, Output> {
     /**
      * One invocation's effects, answered as the core answers them: an applied input keeps each
      * result, and its replay is served them, noting a function that ran and every call it asked for.
+     * Synchronized: calls may run side by side from other threads.
      */
     private static final class Effects implements CoreCalls {
 
@@ -635,9 +636,8 @@ public final class TaskletTestHarness<Input, State, Output> {
         private final Map<String, Integer> ordinals = new HashMap<>();
         private final Set<EffectCall> asked = new HashSet<>();
         private final List<String> ran = new ArrayList<>();
-
-        @Nullable
-        private EffectCall running;
+        private final Map<String, EffectCall> running = new HashMap<>();
+        private final Set<String> beside = new HashSet<>();
 
         Effects(Map<EffectCall, byte[]> kept, boolean replaying) {
             this.kept = kept;
@@ -650,12 +650,16 @@ public final class TaskletTestHarness<Input, State, Output> {
 
         @Override
         @Nonnull
-        public byte[] effectBegin(long token, int item, @Nonnull String name) {
+        public synchronized byte[] effectBegin(long token, int item, @Nonnull String name) {
             if (name.isEmpty() || name.getBytes(StandardCharsets.UTF_8).length > MAX_EFFECT_NAME_BYTES) {
                 throw FlezhaException.of("effect.bad_name", Map.of("name", "\"" + name + "\""));
             }
-            if (running != null) {
+            if (running.containsKey(name) || beside.contains(name)) {
                 throw FlezhaException.of("effect.nested", Map.of("name", name));
+            }
+            if (!running.isEmpty()) {
+                beside.addAll(running.keySet());
+                beside.add(name);
             }
             EffectCall call = new EffectCall(name, ordinals.merge(name, 1, Integer::sum) - 1);
             asked.add(call);
@@ -669,23 +673,23 @@ public final class TaskletTestHarness<Input, State, Output> {
             if (replaying) {
                 ran.add(name);
             }
-            running = call;
+            running.put(name, call);
             return new byte[] {EFFECT_RUN};
         }
 
         @Override
         @Nullable
-        public byte[] effectEnd(long token, int item, @Nonnull byte[] payload) {
+        public synchronized byte[] effectEnd(long token, int item, @Nonnull String name, @Nonnull byte[] payload) {
+            EffectCall call = running.remove(name);
             if (!replaying) {
-                kept.put(running, payload);
+                kept.put(call, payload);
             }
-            running = null;
             return null;
         }
 
         @Override
-        public void effectRelease(long token, int item) {
-            running = null;
+        public synchronized void effectRelease(long token, int item, @Nonnull String name) {
+            running.remove(name);
         }
 
         /** On a replay, the first effect that reached outside instead of reading its kept result. */

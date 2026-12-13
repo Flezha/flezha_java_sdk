@@ -51,15 +51,16 @@ class EffectDispatchTest extends DispatchTestBase {
 
             @Override
             @Nullable
-            public byte[] effectEnd(long token, int item, @Nonnull byte[] payload) {
-                RECORDED.add("end " + token + "/" + item + "/" + new String(payload, StandardCharsets.UTF_8));
+            public byte[] effectEnd(long token, int item, @Nonnull String name, @Nonnull byte[] payload) {
+                RECORDED.add(
+                        "end " + token + "/" + item + "/" + name + "/" + new String(payload, StandardCharsets.UTF_8));
                 refuse(REFUSE_END.get(), "model");
                 return FIRST.get();
             }
 
             @Override
-            public void effectRelease(long token, int item) {
-                RECORDED.add("release " + token + "/" + item);
+            public void effectRelease(long token, int item, @Nonnull String name) {
+                RECORDED.add("release " + token + "/" + item + "/" + name);
             }
         });
     }
@@ -70,7 +71,8 @@ class EffectDispatchTest extends DispatchTestBase {
         ActivationOutcome out = outcome(work("effect_op", 0, Optional.empty(), 0, input(0, "a", 1), input(0, "b", 2)));
 
         assertThat(RECORDED)
-                .containsExactly("begin 1/0/model", "ran a", "end 1/0/a", "begin 1/1/model", "ran b", "end 1/1/b");
+                .containsExactly(
+                        "begin 1/0/model", "ran a", "end 1/0/model/a", "begin 1/1/model", "ran b", "end 1/1/model/b");
         assertThat(((ActivationOutcome.Work) out).effects())
                 .extracting(effect -> answer(effect))
                 .containsExactly("a", "b");
@@ -95,7 +97,7 @@ class EffectDispatchTest extends DispatchTestBase {
         ItemEffect effect = soleEffect(work("effect_op", 0, Optional.empty(), 0, input(0, "a", 1)));
 
         assertThat(answer(effect)).isEqualTo("the first");
-        assertThat(RECORDED).containsExactly("begin 1/0/model", "ran a", "end 1/0/a");
+        assertThat(RECORDED).containsExactly("begin 1/0/model", "ran a", "end 1/0/model/a");
     }
 
     @Test
@@ -106,7 +108,7 @@ class EffectDispatchTest extends DispatchTestBase {
         ItemEffect effect = soleEffect(work("effect_op", 0, Optional.empty(), 0, input(0, "a", 1)));
 
         assertThat(answer(effect)).isEqualTo("a");
-        assertThat(RECORDED).containsExactly("begin 1/0/model", "ran a", "release 1/0");
+        assertThat(RECORDED).containsExactly("begin 1/0/model", "ran a", "release 1/0/model");
     }
 
     @Test
@@ -115,7 +117,7 @@ class EffectDispatchTest extends DispatchTestBase {
         ItemEffect effect = soleEffect(work("effect_op", 0, Optional.empty(), 0, input(0, "fail", 1)));
 
         assertThat(effect.verdict()).isEqualTo(new Verdict.RetryableError(DOWN.toString()));
-        assertThat(RECORDED).containsExactly("begin 1/0/model", "ran fail", "release 1/0");
+        assertThat(RECORDED).containsExactly("begin 1/0/model", "ran fail", "release 1/0/model");
     }
 
     @Test

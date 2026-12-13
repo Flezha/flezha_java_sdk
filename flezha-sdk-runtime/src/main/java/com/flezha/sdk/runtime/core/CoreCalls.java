@@ -32,11 +32,11 @@ public interface CoreCalls {
 
     /** {@code null} keeps {@code payload}; otherwise the result kept first. */
     @Nullable
-    default byte[] effectEnd(long token, int item, @Nonnull byte[] payload) {
+    default byte[] effectEnd(long token, int item, @Nonnull String name, @Nonnull byte[] payload) {
         return null;
     }
 
-    default void effectRelease(long token, int item) {}
+    default void effectRelease(long token, int item, @Nonnull String name) {}
 
     /** The native context's entries. */
     @Nonnull
@@ -55,13 +55,13 @@ public interface CoreCalls {
 
             @Override
             @Nullable
-            public byte[] effectEnd(long token, int item, @Nonnull byte[] payload) {
-                return FlzCore.effectEnd(ctx, token, item, payload);
+            public byte[] effectEnd(long token, int item, @Nonnull String name, @Nonnull byte[] payload) {
+                return FlzCore.effectEnd(ctx, token, item, name, payload);
             }
 
             @Override
-            public void effectRelease(long token, int item) {
-                FlzCore.effectRelease(ctx, token, item);
+            public void effectRelease(long token, int item, @Nonnull String name) {
+                FlzCore.effectRelease(ctx, token, item, name);
             }
         };
     }
@@ -76,14 +76,14 @@ public interface CoreCalls {
         try {
             encoded = PlainPayload.encode(fn.get());
         } catch (Throwable t) {
-            effectRelease(token, item);
+            effectRelease(token, item, name);
             throw t;
         }
         if (begun[0] == EFFECT_UNRECORDED) {
-            effectRelease(token, item);
+            effectRelease(token, item, name);
             return PlainPayload.decode(encoded, type);
         }
-        byte[] first = refusable(() -> effectEnd(token, item, encoded));
+        byte[] first = refusable(() -> effectEnd(token, item, name, encoded));
         return PlainPayload.decode(first == null ? encoded : first, type);
     }
 

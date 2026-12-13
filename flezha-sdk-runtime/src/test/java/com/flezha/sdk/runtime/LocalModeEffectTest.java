@@ -121,7 +121,10 @@ class LocalModeEffectTest {
         }
     }
 
-    /** Releases the code each call was refused with: an empty or long name, or {@code nested}. */
+    /**
+     * Releases the code each call was refused with: an empty or long name, or {@code nested}, a call
+     * of a name still running.
+     */
     @Tasklet.Spec(name = "effect_refused")
     public static final class Refused implements Tasklet<String, Void, String> {
         @Override
@@ -129,7 +132,7 @@ class LocalModeEffectTest {
             if (input.equals("nested")) {
                 ctx.emit(ctx.effect("outer", String.class, () -> {
                     try {
-                        return ctx.effect("inner", String.class, () -> "ran");
+                        return ctx.effect("outer", String.class, () -> "ran");
                     } catch (TaskletException refused) {
                         return code(refused);
                     }
